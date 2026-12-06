@@ -14,7 +14,7 @@ export class SessionManager {
   constructor({root, products, timeoutMs, store, account,ai}) {
     this.root = root; this.products = products; this.timeoutMs = timeoutMs;
     this.sessions = new Map(); this.owners = new Map();
-    this.pending = Promise.resolve(); this.receipts = new Map();
+    this.pending = Promise.resolve(); this.receipts = new Map();this.archivedReceiptKeys=new Map();
     this.store=store;this.account=account;this.ai=ai;
   }
   static async create({root, manifests, timeoutMs,store,account,ai,allowUnavailable=false}) {
@@ -41,20 +41,32 @@ export class SessionManager {
     const task = this.pending.then(() => this.perform(data));
     this.pending = task.catch(() => {}); return task;
   }
+  rememberReceipt(operationId,receipt){
+    this.receipts.set(operationId,receipt);
+    if(this.receipts.size<=256)return;
+    const oldest=this.receipts.keys().next().value;
+    this.archivedReceiptKeys.set(oldest,this.receipts.get(oldest).key);
+    this.receipts.delete(oldest);
+  }
   async perform(data) {
     assert(data && ['open','create','import','github-projects','status','save','close','rename','remove','delete-review','delete','open-folder','add-local'].includes(data.action), 'invalidRequest','Unknown session action.');
     const mutation = data.action !== 'status';
+    let key;
     if (mutation) {
       assert(typeof data.operationId === 'string' && /^[a-zA-Z0-9_-]{8,100}$/.test(data.operationId), 'invalidRequest','A unique operationId is required.');
-      const prior = this.receipts.get(data.operationId), key = JSON.stringify(data);
+      const prior=this.receipts.get(data.operationId);key=createHash('sha256').update(JSON.stringify(data)).digest('hex');
       if (prior) { assert(prior.key === key, 'invalidRequest','An operationId cannot be reused for a different request.'); if(prior.error)throw failure(prior.error.code,prior.error.message);return structuredClone(prior.result); }
-      assert(this.receipts.size < 256, 'projectBusy','Session operation limit reached. Restart Platform after closing projects.');
+      const archived=this.archivedReceiptKeys.get(data.operationId);
+      if(archived){
+        assert(archived===key,'invalidRequest','An operationId cannot be reused for a different request.');
+        throw failure('resultUnknown','This operation already ran. Refresh its project status to recover the result.');
+      }
     }
     try {
       const result = ['rename','remove','delete-review','delete','open-folder','add-local'].includes(data.action)?await this.manageProject(data):['import','github-projects'].includes(data.action)?await this.importProject(data):['open','create'].includes(data.action) ? await this.launch(data) : await this.operate(data);
-      if (mutation) this.receipts.set(data.operationId,{key:JSON.stringify(data),result:structuredClone(result)});
+      if (mutation) this.rememberReceipt(data.operationId,{key,result:structuredClone(result)});
       return result;
-    }catch(error){if(mutation)this.receipts.set(data.operationId,{key:JSON.stringify(data),error:{code:error.code??'operationFailed',message:error.message}});throw error;}
+    }catch(error){if(mutation)this.rememberReceipt(data.operationId,{key,error:{code:error.code??'operationFailed',message:error.message}});throw error;}
   }
   async launch(data) {
     const product = data.action==='open'?this.projectProduct(data.productId,resolve(this.root,data.path??'')):this.products.get(data.productId);
