@@ -1,3 +1,7 @@
+# 0.1.14 — Project operations in long-running sessions
+
+- Project operations continue after the recent-response cache fills. Older operation IDs still prevent an accidental replay and can be recovered through refreshed project status.
+
 # 0.1.13 — Product editor tab branding
 
 - The active product can supply its public title and a bounded PNG favicon to its containing editor tab. A fresh per-load challenge, frame source and origin checks reject foreign or stale messages. No product/native/account authority changes.
